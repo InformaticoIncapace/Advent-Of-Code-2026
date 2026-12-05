@@ -91,18 +91,3 @@ Advent-Of-Code-2026/
 
 * Per [Advent of Code guidelines](https://www.google.com/search?q=https://adventofcode.com/about%23faq_copying), personal `input.txt` files are excluded via `.gitignore` and are not committed to the repository.
 * All solutions rely exclusively on the C standard library (`stdio.h`, `stdlib.h`).
-
-```
-
-### Comandi finali per il push
-Una volta salvato questo file in `c:/Informatica/C/Advent-Of-Code-2026/README.md`, esegui nel terminale:
-
-```bash
-git rm -r --cached .
-git add .
-git commit -m "Initial commit: Day 1 and Day 2 solutions"
-git branch -M main
-git remote add origin https://github.com/InformaticoIncapace/Advent-Of-Code-2026.git
-git push -u origin main
-
-```
