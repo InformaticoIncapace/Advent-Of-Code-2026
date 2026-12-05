@@ -1,0 +1,22 @@
+# Cartelle e file compilati
+build/
+*.o
+*.exe
+*.out
+
+# Input personali (vietato condividerli pubblicamente per le regole di Advent of Code)
+input.txt
+**/input.txt
+
+# File temporanei di Emacs
+\#*#
+.\#*
+*~
+
+# File di sistema
+.DS_Store
+Thumbs.db
+
+# Editor & IDE
+.vscode/
+.idea/
