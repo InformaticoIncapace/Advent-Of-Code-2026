@@ -21,6 +21,7 @@ Focused on low-level fundamentals: manual memory management (`malloc`, `realloc`
 | `03` | Foggy Forest | ⭐ | ⭐ | [`Day-3/src/main.c`](Day-3/src/main.c) |
 | `04` | Perilous Pier | ⭐ | ⭐ | [`Day-4/src/main.c`](Day-4/src/main.c) |
 | `05` | Rhythmic Factory | ⭐ | ⭐ | [`Day-5/src/main.c`](Day-5/src/main.c) |
+| `06` | Obscured Airfield | ⭐ | ⭐ | [`Day-6/src/main.c`](Day-6/src/main.c) |
 
 ---
 
