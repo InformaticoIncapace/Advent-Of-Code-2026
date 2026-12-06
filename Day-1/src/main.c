@@ -6,6 +6,7 @@
  * - Part 2: calculates the product of the 3 least frequent IDs.
  */
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -17,7 +18,7 @@ typedef struct {
 
 /*
  * Comparator for qsort on raw integer IDs (ascending order).
- * Uses relational comparisons instead of subtraction to avoid signed integer overflow.
+ * Uses relational comparisons instead of subtraction to avoid signed overflow.
  */
 int compare_int(const void *a, const void *b) {
     int val_a = *(const int *)a;
@@ -26,37 +27,8 @@ int compare_int(const void *a, const void *b) {
 }
 
 /*
- * Part 1 comparator: sorts by frequency DESCENDING (most common first).
- * Breaks ties by sorting IDs in ascending order for deterministic output.
- */
-int compare_most_frequent(const void *a, const void *b) {
-    const Frequency *fa = (const Frequency *)a;
-    const Frequency *fb = (const Frequency *)b;
-
-    if (fa->count != fb->count) {
-        return (fb->count > fa->count) - (fb->count < fa->count);
-    }
-    return (fa->value > fb->value) - (fa->value < fb->value);
-}
-
-/*
- * Part 2 comparator: sorts by frequency ASCENDING (least common first).
- * Breaks ties by sorting IDs in ascending order.
- */
-int compare_least_frequent(const void *a, const void *b) {
-    const Frequency *fa = (const Frequency *)a;
-    const Frequency *fb = (const Frequency *)b;
-
-    if (fa->count != fb->count) {
-        return (fa->count > fb->count) - (fa->count < fb->count);
-    }
-    return (fa->value > fb->value) - (fa->value < fb->value);
-}
-
-/*
- * Reads all integers from a file into a dynamically growing array (capacity doubling).
- * Returns a pointer to the allocated buffer (caller must free) and stores the total
- * element count in *count.
+ * Reads all integers from a file into a dynamically growing array.
+ * Stores the total element count in *count. Caller must free the returned pointer.
  */
 int *read_ints_from_file(const char *filename, int *count) {
     FILE *file = fopen(filename, "r");
@@ -65,7 +37,7 @@ int *read_ints_from_file(const char *filename, int *count) {
         return NULL;
     }
 
-    int capacity = 16;
+    int capacity = 64;
     int n = 0;
     int *data = malloc(capacity * sizeof(int));
     if (data == NULL) {
@@ -74,11 +46,10 @@ int *read_ints_from_file(const char *filename, int *count) {
         return NULL;
     }
 
-    int number;
+    int number = 0;
     while (fscanf(file, "%d", &number) == 1) {
         if (n == capacity) {
             capacity *= 2;
-            /* Use a temporary pointer so 'data' is not lost if realloc fails */
             int *temp = realloc(data, capacity * sizeof(int));
             if (temp == NULL) {
                 perror("Memory reallocation failed");
@@ -100,12 +71,12 @@ int *read_ints_from_file(const char *filename, int *count) {
  * Sorts the raw array in O(N log N) and groups adjacent identical elements into
  * a compact array of Frequency structs, storing its length in *distinct_count.
  */
-Frequency *compute_frequencies(int arr[], int n, int *distinct_count) {
+Frequency *compute_frequencies(int *arr, int n, int *distinct_count) {
     qsort(arr, n, sizeof(int), compare_int);
 
     Frequency *freq = malloc(n * sizeof(Frequency));
     if (freq == NULL) {
-        perror("Frequency array memory allocation failed");
+        perror("Frequency array allocation failed");
         return NULL;
     }
 
@@ -127,30 +98,77 @@ Frequency *compute_frequencies(int arr[], int n, int *distinct_count) {
     return freq;
 }
 
-/* Part 1: returns the product of the 3 most frequent IDs */
-long long solve_part1(Frequency *freq, int distinct_count) {
-    qsort(freq, distinct_count, sizeof(Frequency), compare_most_frequent);
-
-    int limit = (distinct_count < 3) ? distinct_count : 3;
-    long long product = 1; /* long long prevents overflow when multiplying large IDs */
-
-    for (int i = 0; i < limit; i++) {
-        product *= freq[i].value;
+/* Returns true if 'a' ranks higher than 'b' for Part 1 (highest count, lowest ID on ties) */
+bool is_better_most_frequent(Frequency a, Frequency b) {
+    if (a.count != b.count) {
+        return a.count > b.count;
     }
-    return product;
+    return a.value < b.value;
 }
 
-/* Part 2: returns the product of the 3 least frequent IDs */
-long long solve_part2(Frequency *freq, int distinct_count) {
-    qsort(freq, distinct_count, sizeof(Frequency), compare_least_frequent);
-
-    int limit = (distinct_count < 3) ? distinct_count : 3;
-    long long product = 1;
-
-    for (int i = 0; i < limit; i++) {
-        product *= freq[i].value;
+/* Returns true if 'a' ranks higher than 'b' for Part 2 (lowest count, lowest ID on ties) */
+bool is_better_least_frequent(Frequency a, Frequency b) {
+    if (a.count != b.count) {
+        return a.count < b.count;
     }
-    return product;
+    return a.value < b.value;
+}
+
+/*
+ * Finds both the 3 most frequent and 3 least frequent IDs in a single O(D) linear scan,
+ * avoiding two extra O(D log D) sorts.
+ */
+void solve_both_parts(const Frequency *freq, int distinct_count,
+                      long long *out_part1, long long *out_part2) {
+    int limit = (distinct_count < 3) ? distinct_count : 3;
+    Frequency top[3];
+    Frequency bottom[3];
+    int top_size = 0;
+    int bottom_size = 0;
+
+    for (int i = 0; i < distinct_count; i++) {
+        Frequency curr = freq[i];
+
+        /* Insert into top 3 most frequent */
+        int pos = top_size;
+        while (pos > 0 && is_better_most_frequent(curr, top[pos - 1])) {
+            if (pos < 3) {
+                top[pos] = top[pos - 1];
+            }
+            pos--;
+        }
+        if (pos < 3) {
+            top[pos] = curr;
+            if (top_size < 3) {
+                top_size++;
+            }
+        }
+
+        /* Insert into bottom 3 least frequent */
+        pos = bottom_size;
+        while (pos > 0 && is_better_least_frequent(curr, bottom[pos - 1])) {
+            if (pos < 3) {
+                bottom[pos] = bottom[pos - 1];
+            }
+            pos--;
+        }
+        if (pos < 3) {
+            bottom[pos] = curr;
+            if (bottom_size < 3) {
+                bottom_size++;
+            }
+        }
+    }
+
+    long long prod_most = 1;
+    long long prod_least = 1;
+    for (int i = 0; i < limit; i++) {
+        prod_most *= top[i].value;
+        prod_least *= bottom[i].value;
+    }
+
+    *out_part1 = prod_most;
+    *out_part2 = prod_least;
 }
 
 int main(void) {
@@ -168,14 +186,18 @@ int main(void) {
 
     int distinct_count = 0;
     Frequency *freq = compute_frequencies(data, n, &distinct_count);
-    free(data); /* Raw array is no longer needed once frequencies are computed */
+    free(data);
 
     if (freq == NULL) {
         return 1;
     }
 
-    printf("Part 1: %lld\n", solve_part1(freq, distinct_count));
-    printf("Part 2: %lld\n", solve_part2(freq, distinct_count));
+    long long part1 = 0;
+    long long part2 = 0;
+    solve_both_parts(freq, distinct_count, &part1, &part2);
+
+    printf("Part 1: %lld\n", part1);
+    printf("Part 2: %lld\n", part2);
 
     free(freq);
     return 0;

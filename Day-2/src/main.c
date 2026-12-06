@@ -11,8 +11,8 @@
 #include <stdlib.h>
 
 /*
- * Reads the entire file content into a dynamically allocated string.
- * Returns a pointer to the buffer (caller must free), or NULL on failure.
+ * Reads the entire file content into a single null-terminated buffer in O(N).
+ * Caller must free the returned pointer.
  */
 char *read_file(const char *filename) {
     FILE *file = fopen(filename, "r");
@@ -21,31 +21,36 @@ char *read_file(const char *filename) {
         return NULL;
     }
 
-    /* Determine file size by seeking to the end and back to the beginning */
-    fseek(file, 0, SEEK_END);
-    long size = ftell(file);
-    fseek(file, 0, SEEK_SET);
+    if (fseek(file, 0, SEEK_END) != 0) {
+        perror("Error seeking file");
+        fclose(file);
+        return NULL;
+    }
 
-    /* Allocate memory for all characters plus 1 byte for the '\0' terminator */
-    char *robot_program = malloc(size + 1);
-    if (robot_program == NULL) {
+    long size = ftell(file);
+    if (size < 0) {
+        perror("Error determining file size");
+        fclose(file);
+        return NULL;
+    }
+    rewind(file);
+
+    char *buffer = malloc((size_t)size + 1);
+    if (buffer == NULL) {
         perror("Memory allocation failed");
         fclose(file);
         return NULL;
     }
 
-    /*
-     * Use the actual byte count returned by fread to place '\0':
-     * prevents trailing garbage on Windows caused by '\r\n' -> '\n' translation.
-     */
-    size_t bytes_read = fread(robot_program, 1, size, file);
-    robot_program[bytes_read] = '\0';
+    /* Use actual bytes_read to place '\0' safely across CRLF/LF line endings */
+    size_t bytes_read = fread(buffer, 1, (size_t)size, file);
+    buffer[bytes_read] = '\0';
 
     fclose(file);
-    return robot_program;
+    return buffer;
 }
 
-/* Maps a color character to its cyclic index (0..5) */
+/* Maps a color character to its cyclic index (0..5), or -1 on delimiter/invalid char */
 int color_to_index(char c) {
     switch (c) {
         case 'r': return 0;
@@ -54,74 +59,63 @@ int color_to_index(char c) {
         case 'g': return 3;
         case 'b': return 4;
         case 'v': return 5;
-        default:  return -1; /* Handles '\n' or any invalid characters */
+        default:  return -1;
     }
 }
 
 /*
- * Part 1: traverses the string via pointer and accumulates step distances.
- * The robot always starts at 'r' (0) and moves strictly forward in the 6-color cycle.
+ * Part 1: single O(N) pass accumulating forward cyclic step distances starting from 'r' (0).
+ * Moving to the same color completes a full 6-step loop.
  */
-long solve_part1(const char *input) {
-    const char *ptr = input;
+long long solve_part1(const char *input) {
     int current_pos = 0;
-    long total_distance = 0;
+    long long total_distance = 0;
 
-    while (*ptr != '\0') {
+    for (const char *ptr = input; *ptr != '\0'; ptr++) {
         int next_pos = color_to_index(*ptr);
         if (next_pos == -1) {
             break;
         }
 
-        /* Modular arithmetic to compute forward steps in the cycle (0..5) */
         int distance = (next_pos - current_pos + 6) % 6;
-
-        /* If target color matches current color, the robot completes a full 6-step loop */
         if (distance == 0) {
             distance = 6;
         }
 
         current_pos = next_pos;
         total_distance += distance;
-        ptr++;
     }
 
     return total_distance;
 }
 
 /*
- * Part 2: frequency-based greedy strategy.
- * Instead of permuting the string, counts available instructions per color
- * and picks the one yielding the longest step (from 6 down to 1) at each move.
+ * Part 2: O(N) frequency-based greedy simulation.
+ * Counts available instructions per color and always picks the reachable color
+ * yielding the largest forward step (from 6 down to 1).
  */
-long solve_part2(const char *input) {
-    int inventory[6] = {0};
-    long total_instructions = 0;
+long long solve_part2(const char *input) {
+    long long inventory[6] = {0};
+    long long total_instructions = 0;
 
-    /* 1. Build the inventory of available instructions per color */
-    const char *ptr = input;
-    while (*ptr != '\0') {
+    for (const char *ptr = input; *ptr != '\0'; ptr++) {
         int color = color_to_index(*ptr);
         if (color == -1) {
             break;
         }
         inventory[color]++;
         total_instructions++;
-        ptr++;
     }
 
-    /* 2. Simulate the path always choosing the maximum possible distance */
     int current_pos = 0;
-    long total_distance = 0;
+    long long total_distance = 0;
 
-    for (long step = 0; step < total_instructions; step++) {
-        for (int d = 6; d >= 1; d--) {
-            /* Compute which color lies exactly 'd' steps ahead */
-            int target = (current_pos + d) % 6;
-
+    for (long long step = 0; step < total_instructions; step++) {
+        for (int dist = 6; dist >= 1; dist--) {
+            int target = (current_pos + dist) % 6;
             if (inventory[target] > 0) {
                 inventory[target]--;
-                total_distance += d;
+                total_distance += dist;
                 current_pos = target;
                 break;
             }
@@ -137,10 +131,9 @@ int main(void) {
         return 1;
     }
 
-    printf("Part 1: %ld\n", solve_part1(input));
-    printf("Part 2: %ld\n", solve_part2(input));
+    printf("Part 1: %lld\n", solve_part1(input));
+    printf("Part 2: %lld\n", solve_part2(input));
 
-    /* Free the buffer dynamically allocated in read_file */
     free(input);
     return 0;
 }

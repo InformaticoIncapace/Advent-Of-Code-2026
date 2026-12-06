@@ -40,7 +40,7 @@ Button *read_buttons(const char *filename, int *out_count) {
 
     int capacity = 16;
     int count = 0;
-    Button *buttons = malloc(capacity * sizeof(Button));
+    Button *buttons = malloc((size_t)capacity * sizeof(Button));
     if (buttons == NULL) {
         perror("Initial buttons allocation failed");
         fclose(file);
@@ -49,7 +49,7 @@ Button *read_buttons(const char *filename, int *out_count) {
 
     char token[64];
     while (fscanf(file, "%63s", token) == 1) {
-        int len = (int)strlen(token);
+        size_t len = strlen(token);
         if (len < 3 || token[0] != '[' || token[len - 1] != ']') {
             continue;
         }
@@ -65,20 +65,26 @@ Button *read_buttons(const char *filename, int *out_count) {
             btn.type = BTN_BKSP;
         } else if (inner[0] == '*') {
             btn.type = BTN_MUL;
-            sscanf(inner + 1, "%lld", &btn.arg_a);
+            btn.arg_a = strtoll(inner + 1, NULL, 10);
         } else if (inner[0] == '/') {
             btn.type = BTN_DIV;
-            sscanf(inner + 1, "%lld", &btn.arg_a);
-        } else if (sscanf(inner, "%lld->%lld", &btn.arg_a, &btn.arg_b) == 2) {
-            btn.type = BTN_REPLACE;
+            btn.arg_a = strtoll(inner + 1, NULL, 10);
         } else {
-            btn.type = BTN_APPEND;
-            sscanf(inner, "%lld", &btn.arg_a);
+            char *arrow = strstr(inner, "->");
+            if (arrow != NULL) {
+                *arrow = '\0';
+                btn.type = BTN_REPLACE;
+                btn.arg_a = strtoll(inner, NULL, 10);
+                btn.arg_b = strtoll(arrow + 2, NULL, 10);
+            } else {
+                btn.type = BTN_APPEND;
+                btn.arg_a = strtoll(inner, NULL, 10);
+            }
         }
 
         if (count == capacity) {
             capacity *= 2;
-            Button *temp = realloc(buttons, capacity * sizeof(Button));
+            Button *temp = realloc(buttons, (size_t)capacity * sizeof(Button));
             if (temp == NULL) {
                 perror("Buttons reallocation failed");
                 free(buttons);
@@ -96,43 +102,61 @@ Button *read_buttons(const char *filename, int *out_count) {
     return buttons;
 }
 
-/* Replaces all occurrences of target_num with replacement_num inside value */
+/* Extracts base-10 digits of 'num' from most-significant to least-significant */
+int extract_digits(long long num, int *digits) {
+    if (num == 0) {
+        digits[0] = 0;
+        return 1;
+    }
+
+    int temp[24];
+    int len = 0;
+    while (num > 0) {
+        temp[len++] = (int)(num % 10);
+        num /= 10;
+    }
+
+    for (int i = 0; i < len; i++) {
+        digits[i] = temp[len - 1 - i];
+    }
+    return len;
+}
+
+/*
+ * Replaces all non-overlapping occurrences of target_num with replacement_num
+ * using integer digit arrays (avoids snprintf/sscanf overhead in hot loops).
+ */
 long long apply_replace(long long value, long long target_num, long long replacement_num) {
-    char value_str[32];
-    char target_str[32];
-    char replacement_str[32];
-    char result_str[64];
+    int val_digits[24];
+    int tgt_digits[24];
+    int rep_digits[24];
 
-    snprintf(value_str, sizeof(value_str), "%lld", value);
-    snprintf(target_str, sizeof(target_str), "%lld", target_num);
-    snprintf(replacement_str, sizeof(replacement_str), "%lld", replacement_num);
+    int val_len = extract_digits(value, val_digits);
+    int tgt_len = extract_digits(target_num, tgt_digits);
+    int rep_len = extract_digits(replacement_num, rep_digits);
 
-    int target_len = (int)strlen(target_str);
+    long long result = 0;
     int i = 0;
-    int k = 0;
 
-    while (value_str[i] != '\0') {
-        bool match = true;
-        for (int j = 0; j < target_len; j++) {
-            if (value_str[i + j] != target_str[j]) {
+    while (i < val_len) {
+        bool match = (i + tgt_len <= val_len);
+        for (int j = 0; match && j < tgt_len; j++) {
+            if (val_digits[i + j] != tgt_digits[j]) {
                 match = false;
-                break;
             }
         }
 
         if (match) {
-            for (int j = 0; replacement_str[j] != '\0'; j++) {
-                result_str[k++] = replacement_str[j];
+            for (int j = 0; j < rep_len; j++) {
+                result = result * 10 + rep_digits[j];
             }
-            i += target_len;
+            i += tgt_len;
         } else {
-            result_str[k++] = value_str[i++];
+            result = result * 10 + val_digits[i];
+            i++;
         }
     }
-    result_str[k] = '\0';
 
-    long long result = 0;
-    sscanf(result_str, "%lld", &result);
     return result;
 }
 
@@ -154,10 +178,7 @@ long long press_button(long long value, Button btn) {
             return value * btn.arg_a;
 
         case BTN_DIV:
-            if (btn.arg_a == 0) {
-                return 0;
-            }
-            return value / btn.arg_a;
+            return (btn.arg_a == 0) ? 0 : (value / btn.arg_a);
 
         case BTN_REPLACE:
             return apply_replace(value, btn.arg_a, btn.arg_b);
@@ -179,64 +200,58 @@ long long press_button(long long value, Button btn) {
     return value;
 }
 
-/* Checks whether value is already stored in array */
-bool already_found(const long long *array, int count, long long value) {
-    for (int i = 0; i < count; i++) {
-        if (array[i] == value) {
-            return true;
-        }
-    }
-    return false;
+/* Comparator for qsort on long long values (ascending order) */
+int compare_long_long(const void *a, const void *b) {
+    long long val_a = *(const long long *)a;
+    long long val_b = *(const long long *)b;
+    return (val_a > val_b) - (val_a < val_b);
 }
 
-/* Part 1: sum all distinct numbers reachable from 0 in at most 3 button presses */
+/*
+ * Part 1: sum all distinct numbers reachable from 0 in at most 3 button presses.
+ * Collects all states in O(B^3) and deduplicates via qsort in O(M log M).
+ */
 long long solve_part1(const Button *buttons, int button_count) {
-    int max_states = 1 + button_count +
-                     button_count * button_count +
-                     button_count * button_count * button_count;
+    size_t b = (size_t)button_count;
+    size_t max_states = 1 + b + b * b + b * b * b;
 
-    long long *seen = malloc(max_states * sizeof(long long));
-    if (seen == NULL) {
-        perror("Seen states allocation failed");
+    long long *states = malloc(max_states * sizeof(long long));
+    if (states == NULL) {
+        perror("States allocation failed");
         return 0;
     }
 
-    int seen_count = 0;
-    long long sum = 0;
-
-    /* 0 button presses gives 0 */
-    seen[seen_count++] = 0;
-    sum += 0;
+    size_t count = 0;
+    states[count++] = 0;
 
     for (int b1 = 0; b1 < button_count; b1++) {
         long long v1 = press_button(0, buttons[b1]);
-        if (!already_found(seen, seen_count, v1)) {
-            seen[seen_count++] = v1;
-            sum += v1;
-        }
+        states[count++] = v1;
 
         for (int b2 = 0; b2 < button_count; b2++) {
             long long v2 = press_button(v1, buttons[b2]);
-            if (!already_found(seen, seen_count, v2)) {
-                seen[seen_count++] = v2;
-                sum += v2;
-            }
+            states[count++] = v2;
 
             for (int b3 = 0; b3 < button_count; b3++) {
-                long long v3 = press_button(v2, buttons[b3]);
-                if (!already_found(seen, seen_count, v3)) {
-                    seen[seen_count++] = v3;
-                    sum += v3;
-                }
+                states[count++] = press_button(v2, buttons[b3]);
             }
         }
     }
 
-    free(seen);
+    qsort(states, count, sizeof(long long), compare_long_long);
+
+    long long sum = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (i == 0 || states[i] != states[i - 1]) {
+            sum += states[i];
+        }
+    }
+
+    free(states);
     return sum;
 }
 
-/* Part 2: sum all distinct numbers reachable from 0 within the 4-digit screen limit */
+/* Part 2: BFS over [0..9999] to sum all numbers reachable in any number of presses */
 long long solve_part2(const Button *buttons, int button_count) {
     bool visited[10000] = {false};
     int queue[10000];
@@ -251,10 +266,7 @@ long long solve_part2(const Button *buttons, int button_count) {
 
         for (int b = 0; b < button_count; b++) {
             long long next = press_button(current, buttons[b]);
-
-            if (next > 9999) {
-                continue;
-            } else if (!visited[next]) {
+            if (next <= 9999 && !visited[next]) {
                 visited[next] = true;
                 queue[tail++] = (int)next;
             }
@@ -262,10 +274,8 @@ long long solve_part2(const Button *buttons, int button_count) {
     }
 
     long long sum = 0;
-    for (int i = 0; i <= 9999; i++) {
-        if (visited[i]) {
-            sum += i;
-        }
+    for (int i = 0; i < tail; i++) {
+        sum += queue[i];
     }
 
     return sum;

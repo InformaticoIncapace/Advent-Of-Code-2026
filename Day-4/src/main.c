@@ -16,170 +16,167 @@
 
 #define MAX_LINE_LEN 1024
 
-/*
- * Reads all non-empty lines from a file into a dynamically allocated array of strings.
- * Stores the total number of lines in *out_count. Caller must free with free_barcodes().
- */
-char **read_barcodes(const char *filename, int *out_count) {
+/* Stores all barcodes in a single contiguous buffer to minimize heap allocations */
+typedef struct {
+    char *data;       /* Contiguous concatenated characters (not null-terminated per line) */
+    int *offsets;     /* Start index of each barcode inside 'data' */
+    int *lengths;     /* Length of each barcode */
+    int count;        /* Total number of barcodes */
+    size_t total_len; /* Total characters across all barcodes */
+} BarcodeList;
+
+/* Reads all non-empty barcode lines into a flat BarcodeList structure */
+bool read_barcodes(const char *filename, BarcodeList *list) {
     FILE *file = fopen(filename, "r");
     if (file == NULL) {
         perror("Error opening file");
-        return NULL;
+        return false;
     }
 
-    int capacity = 16;
-    int count = 0;
-    char **barcodes = malloc(capacity * sizeof(char *));
-    if (barcodes == NULL) {
-        perror("Initial barcodes allocation failed");
+    int line_cap = 32;
+    size_t data_cap = 1024;
+    list->count = 0;
+    list->total_len = 0;
+    list->offsets = malloc((size_t)line_cap * sizeof(int));
+    list->lengths = malloc((size_t)line_cap * sizeof(int));
+    list->data = malloc(data_cap * sizeof(char));
+
+    if (list->offsets == NULL || list->lengths == NULL || list->data == NULL) {
+        perror("Initial barcode list allocation failed");
+        free(list->offsets);
+        free(list->lengths);
+        free(list->data);
         fclose(file);
-        return NULL;
+        return false;
     }
 
     char buffer[MAX_LINE_LEN];
     while (fgets(buffer, sizeof(buffer), file) != NULL) {
-        /* Strip trailing '\r' and '\n' */
         buffer[strcspn(buffer, "\r\n")] = '\0';
 
-        size_t line_length = strlen(buffer);
-        if (line_length == 0) {
-            continue; /* Skip empty trailing lines */
+        int len = (int)strlen(buffer);
+        if (len == 0) {
+            continue;
         }
 
-        if (count == capacity) {
-            capacity *= 2;
-            char **temp = realloc(barcodes, capacity * sizeof(char *));
-            if (temp == NULL) {
-                perror("Barcodes reallocation failed");
-                for (int i = 0; i < count; i++) {
-                    free(barcodes[i]);
-                }
-                free(barcodes);
+        if (list->count == line_cap) {
+            line_cap *= 2;
+            int *new_offsets = realloc(list->offsets, (size_t)line_cap * sizeof(int));
+            int *new_lengths = realloc(list->lengths, (size_t)line_cap * sizeof(int));
+            if (new_offsets == NULL || new_lengths == NULL) {
+                perror("Barcode metadata reallocation failed");
+                free(new_offsets ? new_offsets : list->offsets);
+                free(new_lengths ? new_lengths : list->lengths);
+                free(list->data);
                 fclose(file);
-                return NULL;
+                return false;
             }
-            barcodes = temp;
+            list->offsets = new_offsets;
+            list->lengths = new_lengths;
         }
 
-        /* Allocate exact space for each barcode since lengths can vary */
-        barcodes[count] = malloc((line_length + 1) * sizeof(char));
-        if (barcodes[count] == NULL) {
-            perror("Barcode string allocation failed");
-            for (int i = 0; i < count; i++) {
-                free(barcodes[i]);
+        while (list->total_len + (size_t)len > data_cap) {
+            data_cap *= 2;
+            char *new_data = realloc(list->data, data_cap * sizeof(char));
+            if (new_data == NULL) {
+                perror("Barcode data reallocation failed");
+                free(list->offsets);
+                free(list->lengths);
+                free(list->data);
+                fclose(file);
+                return false;
             }
-            free(barcodes);
-            fclose(file);
-            return NULL;
+            list->data = new_data;
         }
 
-        memcpy(barcodes[count], buffer, line_length + 1);
-        count++;
+        list->offsets[list->count] = (int)list->total_len;
+        list->lengths[list->count] = len;
+        memcpy(list->data + list->total_len, buffer, (size_t)len);
+
+        list->total_len += (size_t)len;
+        list->count++;
     }
 
     fclose(file);
-    *out_count = count;
-    return barcodes;
+    return true;
 }
 
-/* Frees every barcode string and then the array of string pointers */
-void free_barcodes(char **barcodes, int count) {
-    if (barcodes == NULL) {
-        return;
-    }
-    for (int i = 0; i < count; i++) {
-        free(barcodes[i]);
-    }
-    free(barcodes);
+/* Frees all buffers owned by a BarcodeList */
+void free_barcode_list(BarcodeList *list) {
+    free(list->offsets);
+    free(list->lengths);
+    free(list->data);
 }
 
 /*
- * Finds the fewest number of instructions (minimum period) needed to print
- * a single barcode, treating '?' as matching any color.
+ * Finds the shortest repeating period for a barcode of given length, treating '?' as a wildcard.
+ * Uses a sequential scan with a pattern buffer (no strided memory jumps or modulo instructions).
  */
-int find_min_instructions(const char *barcode) {
-    int barcode_length = (int)strlen(barcode);
+int find_min_instructions(const char *barcode, int length) {
+    char *pattern = malloc((size_t)length * sizeof(char));
+    if (pattern == NULL) {
+        perror("Pattern buffer allocation failed");
+        return length;
+    }
 
-    /* Try every candidate sequence length (period) from 1 up to barcode_length */
-    for (int period = 1; period <= barcode_length; period++) {
-        bool is_valid_period = true;
+    for (int period = 1; period <= length; period++) {
+        memset(pattern, 0, (size_t)period);
+        bool valid = true;
+        int pos = 0;
 
-        for (int offset = 0; offset < period; offset++) {
-            char expected_color = '\0';
-
-            for (int index = offset; index < barcode_length; index += period) {
-                if (barcode[index] == '?') {
-                    continue;
-                } else if (expected_color == '\0') {
-                    expected_color = barcode[index];
-                } else if (barcode[index] != expected_color) {
-                    is_valid_period = false;
+        for (int i = 0; i < length; i++) {
+            char ch = barcode[i];
+            if (ch != '?') {
+                if (pattern[pos] == '\0') {
+                    pattern[pos] = ch;
+                } else if (pattern[pos] != ch) {
+                    valid = false;
                     break;
                 }
             }
 
-            if (!is_valid_period) {
-                break;
+            pos++;
+            if (pos == period) {
+                pos = 0;
             }
         }
 
-        if (is_valid_period) {
+        if (valid) {
+            free(pattern);
             return period;
         }
     }
 
-    return barcode_length;
+    free(pattern);
+    return length;
 }
 
-/* Part 1: sum the minimum required instructions across all barcodes */
-long solve_part1(char * const *barcodes, int count) {
-    long total_instructions = 0;
+/* Part 1: sum the minimum required instructions across all individual barcodes */
+long long solve_part1(const BarcodeList *list) {
+    long long total_instructions = 0;
 
-    for (int i = 0; i < count; i++) {
-        total_instructions += find_min_instructions(barcodes[i]);
+    for (int i = 0; i < list->count; i++) {
+        total_instructions += find_min_instructions(list->data + list->offsets[i],
+                                                    list->lengths[i]);
     }
 
     return total_instructions;
 }
 
-/* Part 2: concatenate all lines into one single barcode and find its minimum period */
-long solve_part2(char * const *barcodes, int count) {
-    size_t total_length = 0;
-
-    for (int i = 0; i < count; i++) {
-        total_length += strlen(barcodes[i]);
-    }
-
-    char *giant_barcode = malloc((total_length + 1) * sizeof(char));
-    if (giant_barcode == NULL) {
-        perror("Giant barcode allocation failed");
-        return 0;
-    }
-
-    size_t write_pos = 0;
-    for (int i = 0; i < count; i++) {
-        size_t line_length = strlen(barcodes[i]);
-        memcpy(&giant_barcode[write_pos], barcodes[i], line_length);
-        write_pos += line_length;
-    }
-    giant_barcode[total_length] = '\0';
-
-    long min_instructions = find_min_instructions(giant_barcode);
-    free(giant_barcode);
-
-    return min_instructions;
+/* Part 2: evaluate the concatenated giant barcode already stored contiguously in list->data */
+long long solve_part2(const BarcodeList *list) {
+    return find_min_instructions(list->data, (int)list->total_len);
 }
 
 int main(void) {
-    int count = 0;
-    char **barcodes = read_barcodes("input.txt", &count);
-    if (barcodes == NULL) {
+    BarcodeList list = {0};
+    if (!read_barcodes("input.txt", &list)) {
         return 1;
     }
 
-    printf("Part 1: %ld\n", solve_part1(barcodes, count));
-    printf("Part 2: %ld\n", solve_part2(barcodes, count));
+    printf("Part 1: %lld\n", solve_part1(&list));
+    printf("Part 2: %lld\n", solve_part2(&list));
 
-    free_barcodes(barcodes, count);
+    free_barcode_list(&list);
     return 0;
 }
