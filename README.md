@@ -19,6 +19,7 @@ Focused on low-level fundamentals: manual memory management (`malloc`, `realloc`
 | `01` | Dusty Shed | ⭐ | ⭐ | [`Day-1/src/main.c`](Day-1/src/main.c) |
 | `02` | Fulminating Farmland | ⭐ | ⭐ | [`Day-2/src/main.c`](Day-2/src/main.c) |
 | `03` | Foggy Forest | ⭐ | ⭐ | [`Day-3/src/main.c`](Day-3/src/main.c) |
+| `04` | Perilous Pier | ⭐ | ⭐ | [`Day-4/src/main.c`](Day-4/src/main.c) |
 
 ---
 
