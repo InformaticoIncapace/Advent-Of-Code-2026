@@ -1,6 +1,6 @@
 ![C](https://img.shields.io/badge/Language-C-00599C?style=flat&logo=c&logoColor=white)
 ![Build](https://img.shields.io/badge/Build-GNU_Make-427819?style=flat&logo=gnu&logoColor=white)
-![Stars](https://img.shields.io/badge/Stars-16%20⭐-yellow)
+![Stars](https://img.shields.io/badge/Stars-18%20⭐-yellow)
 ![Latest commit](https://img.shields.io/github/last-commit/InformaticoIncapace/Advent-Of-Code-2026?style=flat)
 ![Repo size](https://img.shields.io/github/repo-size/InformaticoIncapace/Advent-Of-Code-2026?style=flat)
 
@@ -24,6 +24,7 @@ Focused on low-level fundamentals: manual memory management (`malloc`, `realloc`
 | `06` | Obscured Airfield | ⭐ | ⭐ | [`Day-6/src/main.c`](Day-6/src/main.c) |
 | `07` | Lava Flows | ⭐ | ⭐ | [`Day-7/src/main.c`](Day-7/src/main.c) |
 | `08` | Word Pass | ⭐ | ⭐ | [`Day-8/src/main.c`](Day-8/src/main.c) |
+| `09` | Peaceful Parlor | ⭐ | ⭐ | [`Day-9/src/main.c`](Day-9/src/main.c) |
 
 ---
 
